@@ -1,0 +1,194 @@
+name: Update UniFi IPv4 lists
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/feeds.yml']
+  schedule:
+    - cron: '23 10 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: public-ip-lists
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build and validate lists
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          """Public IPv4 lists for UniFi. Only fetch public data, never query a home network."""
+          from pathlib import Path
+          from ipaddress import ip_network, collapse_addresses
+          from urllib.request import urlopen
+          from datetime import datetime, timezone
+          import json
+          import shutil
+
+          raw = 'https://raw.githubusercontent.com/'
+          provider = raw + 'Joe12387/open-source-vpn-ip-lists/master/'
+          # Each source has a minimum and maximum number of distinct IPv4 entries.
+          sources = {
+              'hagezi': (raw + 'hagezi/dns-blocklists/main/ips/doh.txt', 200, 12000),
+              'vpn': (raw + 'X4BNet/lists_vpn/main/output/vpn/ipv4.txt', 1000, 50000),
+              'tor': (raw + 'SecOps-Institute/Tor-IP-Addresses/master/tor-nodes.lst', 1000, 25000),
+              **{name: (provider + name + '.txt', 30, 25000)
+                 for name in ['nordvpn', 'protonvpn', 'pia', 'surfshark', 'windscribe']},
+          }
+          static = """
+          1.1.1.1 1.1.1.2 1.1.1.3 1.0.0.1 1.0.0.2 1.0.0.3 8.8.8.8 8.8.4.4
+          9.9.9.9 9.9.9.10 9.9.9.11 9.9.9.12 149.112.112.112 149.112.112.10 149.112.112.11 149.112.112.12
+          45.90.28.0/24 45.90.30.0/24 94.140.14.14 94.140.15.15 94.140.14.140 94.140.14.141 94.140.14.15 94.140.15.16
+          208.67.222.222 208.67.220.220 208.67.222.123 208.67.220.123 146.112.41.2 146.112.41.3
+          76.76.2.11 76.76.10.11 76.76.2.22 76.76.10.22
+          194.242.2.2 194.242.2.3 194.242.2.4 194.242.2.5 194.242.2.6 194.242.2.9
+          185.228.168.9 185.228.169.9 185.228.168.10 185.228.169.11 185.228.168.168 185.228.169.168 185.222.222.222 45.11.45.11
+          """
+          warp = '162.159.192.0/24 162.159.193.0/24 162.159.197.0/24'
+          reserved = list(map(ip_network, """
+          0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12
+          192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15
+          198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4
+          """.split()))
+
+          def parse(data, broad=False):
+              networks = set()
+              for line in data.splitlines():
+                  value = line.partition('#')[0].strip()
+                  if not value:
+                      continue
+                  net = ip_network(value, strict=True)
+                  if net.version != 4:
+                      continue
+                  if net.prefixlen < (12 if broad else 32):
+                      raise ValueError('unexpected network width')
+                  if not net.is_global or any(net.overlaps(r) for r in reserved):
+                      continue
+                  networks.add(net)
+              return networks
+
+          def encode(items):
+              return ''.join((str(n.network_address) if n.prefixlen == 32 else str(n)) + '\n'
+                             for n in sorted(items))
+
+          def fetch(url):
+              with urlopen(url, timeout=35) as reply:
+                  if reply.status != 200 or not reply.geturl().startswith('https://'):
+                      raise ValueError('invalid download')
+                  data = reply.read(4000001)
+                  if len(data) > 4000000:
+                      raise ValueError('oversized feed')
+                  return data.decode('utf-8-sig')
+
+          def size(items):
+              return sum(n.num_addresses for n in collapse_addresses(items))
+
+          def update(download=fetch):
+              cache = Path('snapshots')
+              cache.mkdir(exist_ok=True)
+              now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+              report = {'run_utc': now, 'sources': {}, 'outputs': {}}
+              prior = json.loads(Path('status.json').read_text()) if Path('status.json').exists() else {}
+              failed, feeds = [], {}
+              for name, (url, low, high) in sources.items():
+                  saved = cache / (name + '.txt')
+                  old = parse(saved.read_text(), name == 'vpn') if saved.exists() else set()
+                  previous = prior.get('sources', {}).get(name, {}).get('last_good_utc')
+                  try:
+                      items = parse(download(url), name == 'vpn')
+                      if not low <= len(items) <= high or size(items) > 16000000:
+                          raise ValueError('unexpected list size')
+                      if old and not 0.6 * size(old) <= size(items) <= 1.6 * size(old):
+                          raise ValueError('large change in address coverage')
+                      saved.write_text(encode(items))
+                      previous = now
+                  except Exception as err:
+                      print('::warning::%s failed (%s). Keeping previous data if available.' %
+                            (name, type(err).__name__))
+                      failed.append(name)
+                      items = old
+                  feeds[name] = items
+                  report['sources'][name] = dict(url=url, count=len(items), last_good_utc=previous,
+                                                 state='fresh' if name not in failed else 'cached' if items else 'missing')
+                  print(name, len(items), report['sources'][name]['state'])
+              for output, names, fixed in [('doh', ['hagezi'], static),
+                                            ('vpn', [n for n in sources if n != 'hagezi'], warp)]:
+                  if any(not feeds[n] for n in names):
+                      print('::warning::Incomplete first build for ' + output + '. Skipping publication of that list.')
+                      continue
+                  merged = set(map(ip_network, fixed.split()))
+                  for name in names:
+                      merged.update(feeds[name])
+                  result = list(collapse_addresses(merged))
+                  Path(output + '.txt').write_text(encode(result))
+                  report['outputs'][output] = len(result)
+                  print(output, len(result), 'entries')
+              Path('status.json').write_text(json.dumps(report, indent=2) + '\n')
+              shutil.copyfile('/usr/share/common-licenses/GPL-3', 'GPL-3.txt')
+              return failed
+
+          if __name__ == '__main__':
+              if update():
+                  Path('/tmp/unifi-feed-warning').touch()
+          PY
+          cat > SOURCES.md <<'NOTICES'
+          # UniFi list sources
+
+          See status.json for URLs, last successful retrieval and source counts. The snapshots
+          directory holds normalized IPv4 data. Both outputs remove nonpublic ranges and
+          combine contiguous networks only when coverage is unchanged. Dates appear in UTC.
+
+          * doh.txt includes HaGeZi DNS blocklists (GPL-3.0, see GPL-3.txt) and public resolver
+            addresses. The modified DoH list and its build instructions in .github/workflows/feeds.yml
+            are distributed under GPL-3.0. Use only on TCP and UDP destination port 443.
+          * vpn.txt combines X4BNet VPN networks, SecOps Institute Tor relays (public Tor data
+            via dan.me.uk and Tor Project), Joe12387 open-source-vpn-ip-lists (CC0), and
+            Cloudflare WARP ingress ranges. X4BNet uses IPLocate data https://www.iplocate.io/
+            under https://creativecommons.org/licenses/by-sa/4.0/ . The modified combined VPN
+            data is shared under CC BY-SA 4.0. Shared IPs can also serve unrelated applications.
+
+          ## MIT notices for X4B and SecOps
+
+          Copyright (c) 2026 X4B (Mathew Heard)
+
+          Copyright (c) 2023 SecOps - Institute of Information Security
+
+          Permission is hereby granted, free of charge, to any person obtaining a copy
+          of this software and associated documentation files (the "Software"), to deal
+          in the Software without restriction, including without limitation the rights
+          to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+          copies of the Software, and to permit persons to whom the Software is
+          furnished to do so, subject to the following conditions:
+
+          The above copyright notice and this permission notice shall be included in all
+          copies or substantial portions of the Software.
+
+          THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+          IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+          FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+          AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+          LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+          OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+          SOFTWARE.
+          NOTICES
+      - name: Publish validated outputs
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add SOURCES.md GPL-3.txt status.json
+          for file in snapshots/*.txt vpn.txt doh.txt; do
+            if [ -s "$file" ]; then git add -- "$file"; fi
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m 'Refresh public IPv4 lists'
+            git push origin HEAD:main
+          fi
+          if [ -f /tmp/unifi-feed-warning ]; then
+            echo '::error::Review status.json for missing or cached feeds before enabling rules.'
+            exit 1
+          fi

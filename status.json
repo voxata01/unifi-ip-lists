@@ -1,57 +1,57 @@
 {
-  "run_utc": "2026-12-25T17:16:11+00:00",
+  "run_utc": "2026-12-26T16:28:35+00:00",
   "sources": {
     "hagezi": {
       "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/ips/doh.txt",
       "count": 1441,
       "last_good_utc": "2026-12-25T17:16:11+00:00",
-      "state": "fresh"
+      "state": "cached"
     },
     "vpn": {
       "url": "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt",
-      "count": 11455,
-      "last_good_utc": "2026-12-25T17:16:11+00:00",
+      "count": 11456,
+      "last_good_utc": "2026-12-26T16:28:35+00:00",
       "state": "fresh"
     },
     "tor": {
       "url": "https://raw.githubusercontent.com/SecOps-Institute/Tor-IP-Addresses/master/tor-nodes.lst",
       "count": 7264,
       "last_good_utc": "2026-12-25T17:16:11+00:00",
-      "state": "fresh"
+      "state": "cached"
     },
     "nordvpn": {
       "url": "https://raw.githubusercontent.com/Joe12387/open-source-vpn-ip-lists/master/nordvpn.txt",
       "count": 6818,
       "last_good_utc": "2026-12-25T17:16:11+00:00",
-      "state": "fresh"
+      "state": "cached"
     },
     "protonvpn": {
       "url": "https://raw.githubusercontent.com/Joe12387/open-source-vpn-ip-lists/master/protonvpn.txt",
       "count": 1380,
       "last_good_utc": "2026-12-25T17:16:11+00:00",
-      "state": "fresh"
+      "state": "cached"
     },
     "pia": {
       "url": "https://raw.githubusercontent.com/Joe12387/open-source-vpn-ip-lists/master/pia.txt",
-      "count": 1568,
-      "last_good_utc": "2026-12-25T17:16:11+00:00",
+      "count": 1596,
+      "last_good_utc": "2026-12-26T16:28:35+00:00",
       "state": "fresh"
     },
     "surfshark": {
       "url": "https://raw.githubusercontent.com/Joe12387/open-source-vpn-ip-lists/master/surfshark.txt",
-      "count": 281,
-      "last_good_utc": "2026-12-25T17:16:11+00:00",
+      "count": 283,
+      "last_good_utc": "2026-12-26T16:28:35+00:00",
       "state": "fresh"
     },
     "windscribe": {
       "url": "https://raw.githubusercontent.com/Joe12387/open-source-vpn-ip-lists/master/windscribe.txt",
       "count": 1080,
       "last_good_utc": "2026-12-25T17:16:11+00:00",
-      "state": "fresh"
+      "state": "cached"
     }
   },
   "outputs": {
     "doh": 1368,
-    "vpn": 20745
+    "vpn": 20751
   }
 }
